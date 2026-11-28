@@ -11,10 +11,17 @@ type Registry struct {
 	providers map[string]Provider
 }
 
-func NewRegistry(momoCfg config.MomoConfig, airtelCfg config.AirtelConfig) *Registry {
+func NewRegistry(momoCfg config.MomoConfig, airtelCfg config.AirtelConfig, obpayCfg config.OBPayConfig) *Registry {
 	r := &Registry{providers: make(map[string]Provider)}
-	r.Register(NewMTNProvider(momoCfg))
-	r.Register(NewAirtelProvider(airtelCfg))
+	if obpayCfg.Enabled() {
+		obpay := NewOBPayProvider(obpayCfg)
+		r.RegisterAlias("mtn", obpay)
+		r.RegisterAlias("airtel", obpay)
+		r.Register(obpay)
+	} else {
+		r.Register(NewMTNProvider(momoCfg))
+		r.Register(NewAirtelProvider(airtelCfg))
+	}
 	return r
 }
 
@@ -38,4 +45,8 @@ func (r *Registry) Enabled() []string {
 		}
 	}
 	return out
+}
+
+func (r *Registry) RegisterAlias(name string, p Provider) {
+	r.providers[strings.ToLower(name)] = p
 }

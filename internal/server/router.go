@@ -31,6 +31,7 @@ type RouterDeps struct {
 	QuizSvc             *service.QuizService
 	SubSvc              *service.SubscriptionService
 	PaySvc              *service.PaymentService
+	OBPayWebhookSecret  string
 	CampaignSvc         *service.CampaignService
 	NotificationSvc     *service.NotificationService
 	ConfigHandler       *handler.ConfigHandler
@@ -189,7 +190,9 @@ func NewRouter(deps RouterDeps) http.Handler {
 			r.Post("/preview", payHandler.Preview)
 		})
 
-		webhookHandler := handler.NewWebhookHandler(deps.PaySvc, deps.Log)
+		webhookHandler := handler.NewWebhookHandler(deps.PaySvc, deps.OBPayWebhookSecret, deps.Log)
+		r.Post("/obpay/webhook", webhookHandler.OBPay)
+		r.Post("/webhooks/obpay", webhookHandler.OBPay)
 		r.Post("/webhooks/mtn", webhookHandler.MTN)
 		r.Post("/webhooks/airtel", webhookHandler.Airtel)
 

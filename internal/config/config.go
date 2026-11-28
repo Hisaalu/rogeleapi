@@ -18,6 +18,7 @@ type Config struct {
 	JWT      JWTConfig
 	Momo     MomoConfig
 	Airtel   AirtelConfig
+	OBPay    OBPayConfig
 	R2       R2Config
 	Email    EmailConfig
 }
@@ -90,6 +91,19 @@ func (a AirtelConfig) Enabled() bool {
 	return a.BaseURL != "" && a.ClientID != "" && a.ClientSecret != ""
 }
 
+type OBPayConfig struct {
+	BaseURL       string
+	PublicKey     string
+	SecretKey     string
+	WebhookSecret string
+	CallbackURL   string
+	Currency      string
+}
+
+func (o OBPayConfig) Enabled() bool {
+	return o.BaseURL != "" && o.SecretKey != ""
+}
+
 type R2Config struct {
 	AccountID       string
 	AccessKeyID     string
@@ -129,6 +143,8 @@ func Load() (*Config, error) {
 	v.SetDefault("jwt.access_ttl", "15m")
 	v.SetDefault("jwt.refresh_ttl", "168h")
 	v.SetDefault("momo.currency", "EUR")
+	v.SetDefault("obpay.base_url", "https://obpay.online/api/public/v1")
+	v.SetDefault("obpay.currency", "UGX")
 
 	if err := v.ReadInConfig(); err != nil {
 		if _, ok := err.(viper.ConfigFileNotFoundError); !ok {
@@ -171,16 +187,23 @@ func Load() (*Config, error) {
 	if cfg.Momo.Currency == "" {
 		cfg.Momo.Currency = "EUR"
 	}
+	if cfg.OBPay.BaseURL == "" {
+		cfg.OBPay.BaseURL = "https://obpay.online/api/public/v1"
+	}
+	if cfg.OBPay.Currency == "" {
+		cfg.OBPay.Currency = "UGX"
+	}
 
 	if cfg.App.Env == "development" {
 		fmt.Fprintf(os.Stderr,
-			"[config] env=%s db=%s:%d/%s user=%s max_open=%d max_idle=%d momo=%v airtel=%v r2=%v email=%v\n",
+			"[config] env=%s db=%s:%d/%s user=%s max_open=%d max_idle=%d momo=%v airtel=%v obpay=%v r2=%v email=%v\n",
 			cfg.App.Env,
 			cfg.Database.Host, cfg.Database.Port, cfg.Database.Name,
 			cfg.Database.User,
 			cfg.Database.MaxOpenConns, cfg.Database.MaxIdleConns,
 			cfg.Momo.Enabled(),
 			cfg.Airtel.Enabled(),
+			cfg.OBPay.Enabled(),
 			cfg.R2.Enabled(),
 			cfg.Email.Enabled(),
 		)
@@ -215,6 +238,18 @@ func applyStringEnv(cfg *Config) {
 	set("ROGELEDB_AIRTEL_CLIENT_ID", &cfg.Airtel.ClientID)
 	set("ROGELEDB_AIRTEL_CLIENT_SECRET", &cfg.Airtel.ClientSecret)
 	set("ROGELEDB_AIRTEL_CALLBACK_URL", &cfg.Airtel.CallbackURL)
+	set("ROGELEDB_OBPAY_BASE_URL", &cfg.OBPay.BaseURL)
+	set("OBPAY_BASE_URL", &cfg.OBPay.BaseURL)
+	set("ROGELEDB_OBPAY_PUBLIC_KEY", &cfg.OBPay.PublicKey)
+	set("OBPAY_PUBLIC_KEY", &cfg.OBPay.PublicKey)
+	set("ROGELEDB_OBPAY_SECRET_KEY", &cfg.OBPay.SecretKey)
+	set("OBPAY_SECRET_KEY", &cfg.OBPay.SecretKey)
+	set("ROGELEDB_OBPAY_WEBHOOK_SECRET", &cfg.OBPay.WebhookSecret)
+	set("OBPAY_WEBHOOK_SECRET", &cfg.OBPay.WebhookSecret)
+	set("ROGELEDB_OBPAY_CALLBACK_URL", &cfg.OBPay.CallbackURL)
+	set("OBPAY_CALLBACK_URL", &cfg.OBPay.CallbackURL)
+	set("ROGELEDB_OBPAY_CURRENCY", &cfg.OBPay.Currency)
+	set("OBPAY_CURRENCY", &cfg.OBPay.Currency)
 	set("ROGELEDB_R2_ACCOUNT_ID", &cfg.R2.AccountID)
 	set("ROGELEDB_R2_ACCESS_KEY_ID", &cfg.R2.AccessKeyID)
 	set("ROGELEDB_R2_SECRET_ACCESS_KEY", &cfg.R2.SecretAccessKey)

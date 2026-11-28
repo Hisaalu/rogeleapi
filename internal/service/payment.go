@@ -107,7 +107,7 @@ func (s *PaymentService) Initiate(ctx context.Context, actor ActorContext, in In
 		return nil, err
 	}
 
-	externalID := fmt.Sprintf("rogeledb-%d", created.ID)
+	externalID := fmt.Sprintf("ROGELE-%d", created.ID)
 	reference := fmt.Sprintf("plan:%d", plan.ID)
 
 	result, err := provider.Initiate(ctx, payments.InitiateRequest{

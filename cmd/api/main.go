@@ -148,7 +148,7 @@ func run() error {
 	homeworkSvc := service.NewHomeworkService(repos.Homework, repos.User, notificationSvc, activitySvc, r2Client, log)
 	quizSvc := service.NewQuizService(repos.Quiz, repos.User, notificationSvc, activitySvc)
 
-	providers := payments.NewRegistry(cfg.Momo, cfg.Airtel)
+	providers := payments.NewRegistry(cfg.Momo, cfg.Airtel, cfg.OBPay)
 	log.Info("payment providers", "enabled", providers.Enabled())
 
 	paySvc := service.NewPaymentService(
@@ -160,7 +160,7 @@ func run() error {
 		mailerSvc,
 		notificationSvc,
 		log,
-		cfg.Momo.Currency,
+		cfg.OBPay.Currency,
 	)
 
 	campaignSvc := service.NewCampaignService(emailRepo, mailerSvc, log)
