@@ -77,7 +77,13 @@ func (r *PlanRepo) GetFreePlan(ctx context.Context) (*domain.SubscriptionPlan, e
 func (r *PlanRepo) FindPlanByName(ctx context.Context, name string) (*domain.SubscriptionPlan, error) {
 	row := r.db.QueryRowContext(ctx, `
 		SELECT id, name, description, price, duration_days, is_active, created_at, updated_at
-		FROM subscription_plans WHERE LOWER(name) = LOWER($1) LIMIT 1
+		FROM subscription_plans
+		WHERE LOWER(name) = LOWER($1)
+		   OR ($1 = 'termly' AND duration_days >= 60 AND duration_days < 365 AND is_active = true)
+		   OR ($1 = 'yearly' AND duration_days >= 365 AND is_active = true)
+		   OR ($1 = 'monthly' AND duration_days > 0 AND duration_days < 60 AND is_active = true)
+		ORDER BY (LOWER(name) = LOWER($1)) DESC, price ASC
+		LIMIT 1
 	`, name)
 
 	var (

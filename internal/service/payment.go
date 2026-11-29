@@ -247,20 +247,27 @@ func (s *PaymentService) applyProviderStatus(
 
 	if newStatus == domain.PaymentCompleted && p.UserID != nil && p.Amount != nil && p.PlanType != nil {
 		planID, parseErr := strconv.ParseInt(*p.PlanType, 10, 64)
-		if parseErr == nil {
-			plan, err := s.plans.GetPlan(ctx, planID)
-			if err == nil {
-				sub, err := s.subscriptions.ActivateFromPayment(
-					ctx, *p.UserID, plan, p.ID,
-					derefString(p.PaymentMethod),
-					derefString(p.TransactionID),
-				)
-				if err == nil && sub != nil {
-					p.SubscriptionID = &sub.ID
-					_ = s.payments.Update(ctx, p)
-					_ = s.subscriptions.MarkConverted(ctx, *p.UserID)
-				}
-			}
+		if parseErr != nil {
+			return fmt.Errorf("invalid plan_type %q on payment %d: %w", *p.PlanType, p.ID, parseErr)
+		}
+		plan, err := s.plans.GetPlan(ctx, planID)
+		if err != nil {
+			return fmt.Errorf("lookup plan %d for payment %d: %w", planID, p.ID, err)
+		}
+		sub, err := s.subscriptions.ActivateFromPayment(
+			ctx, *p.UserID, plan, p.ID,
+			derefString(p.PaymentMethod),
+			derefString(p.TransactionID),
+		)
+		if err != nil {
+			s.log.Error("failed to activate subscription from payment",
+				"payment_id", p.ID, "user_id", *p.UserID, "plan_id", plan.ID, "error", err)
+			return err
+		}
+		if sub != nil {
+			p.SubscriptionID = &sub.ID
+			_ = s.payments.Update(ctx, p)
+			_ = s.subscriptions.MarkConverted(ctx, *p.UserID)
 		}
 	}
 

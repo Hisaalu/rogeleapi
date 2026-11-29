@@ -172,30 +172,36 @@ func (s *SubscriptionService) ActivateFromPayment(
 	transactionID string,
 ) (*domain.Subscription, error) {
 	now := time.Now().UTC()
-
-	planTypeStr := strings.ToLower(plan.Name)
-	if planTypeStr == "" {
-		planTypeStr = "monthly"
-		if plan.DurationDays >= 365 {
-			planTypeStr = "yearly"
-		} else if plan.DurationDays >= 100 {
-			planTypeStr = "termly"
-		}
-	}
+	targetPlanType := resolvePlanType(plan)
+	endDate := now.AddDate(0, 0, plan.DurationDays)
 
 	if existing, err := s.subs.GetActiveByUser(ctx, userID); err == nil {
-		existing.PlanType = domain.SubscriptionPlanType(planTypeStr)
+		prevPlan := string(existing.PlanType)
+		upgradedTo := string(targetPlanType)
+		origID := existing.ID
+		if existing.OriginalSubscriptionID != nil {
+			origID = *existing.OriginalSubscriptionID
+		}
+
+		existing.PlanType = targetPlanType
 		existing.Amount = &plan.Price
 		existing.StartDate = now
-		existing.EndDate = now.AddDate(0, 0, plan.DurationDays)
-		existing.TransactionID = &transactionID
+		existing.EndDate = endDate
 		existing.PaymentMethod = &paymentMethod
-		if err := s.subs.Update(ctx, existing); err != nil {
-			return nil, err
-		}
+		existing.TransactionID = &transactionID
 		existing.Status = domain.SubscriptionActive
-		return existing, nil
+		existing.IsUpgrade = prevPlan != upgradedTo
+		if existing.IsUpgrade {
+			existing.UpgradedFrom = &prevPlan
+			existing.UpgradedTo = &upgradedTo
+			existing.UpgradedAt = &now
+			existing.OriginalSubscriptionID = &origID
+		}
 
+		if err := s.subs.Update(ctx, existing); err != nil {
+			return nil, fmt.Errorf("activate upgraded subscription: %w", err)
+		}
+		return existing, nil
 	} else if !errors.Is(err, domain.ErrNotFound) {
 		return nil, err
 	}
@@ -203,10 +209,10 @@ func (s *SubscriptionService) ActivateFromPayment(
 	uid := userID
 	sub := &domain.Subscription{
 		UserID:        &uid,
-		PlanType:      domain.SubscriptionPlanType(planTypeStr),
+		PlanType:      targetPlanType,
 		Amount:        &plan.Price,
 		StartDate:     now,
-		EndDate:       now.AddDate(0, 0, plan.DurationDays),
+		EndDate:       endDate,
 		PaymentMethod: &paymentMethod,
 		TransactionID: &transactionID,
 		Status:        domain.SubscriptionActive,
@@ -234,4 +240,16 @@ func (s *SubscriptionService) CountAll(ctx context.Context, actor ActorContext, 
 		return 0, fmt.Errorf("%w: admin only", domain.ErrForbidden)
 	}
 	return s.subs.CountWithUsers(ctx, f)
+}
+
+func resolvePlanType(plan *domain.SubscriptionPlan) domain.SubscriptionPlanType {
+	name := strings.ToLower(strings.TrimSpace(plan.Name))
+	switch {
+	case strings.Contains(name, "year") || strings.Contains(name, "annual") || plan.DurationDays >= 365:
+		return domain.PlanYearly
+	case strings.Contains(name, "term") || (plan.DurationDays >= 60 && plan.DurationDays < 365):
+		return domain.PlanTermly
+	default:
+		return domain.PlanMonthly
+	}
 }
