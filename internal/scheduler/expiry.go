@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"fmt"
 	"log/slog"
+	"math"
+	"strings"
 	"time"
 
 	"github.com/Hisaalu/rogele/internal/domain"
@@ -68,9 +70,17 @@ func (s *ExpiryScheduler) runOnce(ctx context.Context) {
 	s.sendTrialReminders(ctx)
 }
 
+func computeDaysLeft(endDate time.Time) int {
+	hoursLeft := time.Until(endDate).Hours()
+	if hoursLeft <= 0 {
+		return 0
+	}
+	return int(math.Ceil(hoursLeft / 24))
+}
+
 func (s *ExpiryScheduler) sendSubscriptionReminders(ctx context.Context) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT s.id, s.user_id, s.end_date, u.email, u.first_name
+		SELECT s.id, s.user_id, s.end_date, u.email, u.first_name, u.role
 		FROM subscriptions s
 		INNER JOIN users u ON u.id = s.user_id
 		WHERE s.status = 'active'
@@ -90,12 +100,13 @@ func (s *ExpiryScheduler) sendSubscriptionReminders(ctx context.Context) {
 		endDate   time.Time
 		email     string
 		firstName sql.NullString
+		role      sql.NullString
 	}
 
 	var items []item
 	for rows.Next() {
 		var it item
-		if err := rows.Scan(&it.subID, &it.userID, &it.endDate, &it.email, &it.firstName); err != nil {
+		if err := rows.Scan(&it.subID, &it.userID, &it.endDate, &it.email, &it.firstName, &it.role); err != nil {
 			s.log.Error("subscription reminder scan", "error", err)
 			continue
 		}
@@ -106,27 +117,32 @@ func (s *ExpiryScheduler) sendSubscriptionReminders(ctx context.Context) {
 		return
 	}
 
+	sentCount := 0
 	for _, it := range items {
-		daysLeft := int(time.Until(it.endDate).Hours() / 24)
-		if daysLeft < 0 {
-			daysLeft = 0
-		}
+		daysLeft := computeDaysLeft(it.endDate)
 
 		name := "there"
-		if it.firstName.Valid && it.firstName.String != "" {
-			name = it.firstName.String
+		if it.firstName.Valid && strings.TrimSpace(it.firstName.String) != "" {
+			name = strings.TrimSpace(it.firstName.String)
 		}
+
+		subPath := "/learner/subscription"
+		if it.role.Valid && !strings.EqualFold(strings.TrimSpace(it.role.String), "learner") {
+			subPath = "/subscription"
+		}
+		subURL := s.webURL + subPath
 
 		vars := map[string]any{
 			"FirstName": name,
 			"EndDate":   it.endDate.Format("January 2, 2006"),
 			"DaysLeft":  daysLeft,
-			"RenewLink": s.webURL + "/subscription",
+			"RenewLink": subURL,
 		}
 
 		var firstNamePtr *string
-		if it.firstName.Valid {
-			firstNamePtr = &it.firstName.String
+		if it.firstName.Valid && strings.TrimSpace(it.firstName.String) != "" {
+			trimmed := strings.TrimSpace(it.firstName.String)
+			firstNamePtr = &trimmed
 		}
 
 		if _, err := s.mailer.Enqueue(ctx, "subscription_expiring", it.email, firstNamePtr, vars); err != nil {
@@ -135,20 +151,23 @@ func (s *ExpiryScheduler) sendSubscriptionReminders(ctx context.Context) {
 		}
 
 		if s.notifications != nil {
-			link := s.webURL + "/subscription"
 			title := "Subscription expiring soon"
 			msg := fmt.Sprintf("Your subscription expires in %d day(s). Renew to keep full access.", daysLeft)
-			_ = s.notifications.NotifyUser(ctx, it.userID, domain.NotificationTypeSubscription, title, msg, &link)
+			if err := s.notifications.NotifyUser(ctx, it.userID, domain.NotificationTypeSubscription, title, msg, &subURL); err != nil {
+				s.log.Warn("subscription in-app notification failed", "sub_id", it.subID, "user_id", it.userID, "error", err)
+			}
 		}
 
 		if _, err := s.db.ExecContext(ctx,
 			`UPDATE subscriptions SET expiry_reminder_sent = true WHERE id = $1`, it.subID); err != nil {
 			s.log.Warn("mark subscription reminder sent", "sub_id", it.subID, "error", err)
+			continue
 		}
+		sentCount++
 	}
 
-	if len(items) > 0 {
-		s.log.Info("subscription reminders queued", "count", len(items))
+	if sentCount > 0 {
+		s.log.Info("subscription reminders queued", "count", sentCount)
 	}
 }
 
@@ -159,6 +178,7 @@ func (s *ExpiryScheduler) sendTrialReminders(ctx context.Context) {
 		INNER JOIN users u ON u.id = t.user_id
 		WHERE t.notification_sent = false
 		  AND t.converted_to_subscriber = false
+		  AND u.role::text IN ('learner', 'external')
 		  AND t.end_date BETWEEN CURRENT_TIMESTAMP + INTERVAL '2 days'
 		                     AND CURRENT_TIMESTAMP + INTERVAL '3 days'
 	`)
@@ -190,27 +210,28 @@ func (s *ExpiryScheduler) sendTrialReminders(ctx context.Context) {
 		return
 	}
 
+	sentCount := 0
 	for _, it := range items {
-		daysLeft := int(time.Until(it.endDate).Hours() / 24)
-		if daysLeft < 0 {
-			daysLeft = 0
-		}
+		daysLeft := computeDaysLeft(it.endDate)
 
 		name := "there"
-		if it.firstName.Valid && it.firstName.String != "" {
-			name = it.firstName.String
+		if it.firstName.Valid && strings.TrimSpace(it.firstName.String) != "" {
+			name = strings.TrimSpace(it.firstName.String)
 		}
+
+		subscribeURL := s.webURL + "/learner/subscription"
 
 		vars := map[string]any{
 			"FirstName":     name,
 			"EndDate":       it.endDate.Format("January 2, 2006"),
 			"DaysLeft":      daysLeft,
-			"SubscribeLink": s.webURL + "/subscription",
+			"SubscribeLink": subscribeURL,
 		}
 
 		var firstNamePtr *string
-		if it.firstName.Valid {
-			firstNamePtr = &it.firstName.String
+		if it.firstName.Valid && strings.TrimSpace(it.firstName.String) != "" {
+			trimmed := strings.TrimSpace(it.firstName.String)
+			firstNamePtr = &trimmed
 		}
 
 		if _, err := s.mailer.Enqueue(ctx, "trial_ending", it.email, firstNamePtr, vars); err != nil {
@@ -219,20 +240,23 @@ func (s *ExpiryScheduler) sendTrialReminders(ctx context.Context) {
 		}
 
 		if s.notifications != nil {
-			link := s.webURL + "/subscription"
 			title := "Trial ending soon"
 			msg := fmt.Sprintf("Your free trial ends in %d day(s). Subscribe to keep using the platform.", daysLeft)
-			_ = s.notifications.NotifyUser(ctx, it.userID, domain.NotificationTypeTrial, title, msg, &link)
+			if err := s.notifications.NotifyUser(ctx, it.userID, domain.NotificationTypeTrial, title, msg, &subscribeURL); err != nil {
+				s.log.Warn("trial in-app notification failed", "trial_id", it.trialID, "user_id", it.userID, "error", err)
+			}
 		}
 
 		if _, err := s.db.ExecContext(ctx,
 			`UPDATE free_trials SET notification_sent = true WHERE id = $1`, it.trialID); err != nil {
 			s.log.Warn("mark trial reminder sent", "trial_id", it.trialID, "error", err)
+			continue
 		}
+		sentCount++
 	}
 
-	if len(items) > 0 {
-		s.log.Info("trial reminders queued", "count", len(items))
+	if sentCount > 0 {
+		s.log.Info("trial reminders queued", "count", sentCount)
 	}
 }
 
@@ -290,34 +314,36 @@ func (s *ExpiryScheduler) expireQuizzes(ctx context.Context) {
 	}
 }
 
-func (s *ExpiryScheduler) autoSubmitAttempt(ctx context.Context, attemptID, quizID int64) {
+func (s *ExpiryScheduler) loadQuizQuestions(ctx context.Context, quizID int64) ([]struct {
+	ID      int64
+	Correct sql.NullString
+}, error) {
 	qRows, err := s.db.QueryContext(ctx, `SELECT id, correct_answer FROM quiz_questions WHERE quiz_id = $1`, quizID)
 	if err != nil {
-		s.log.Error("quiz questions query failed", "quiz_id", quizID, "error", err)
-		return
+		return nil, err
 	}
 	defer qRows.Close()
 
-	type qData struct {
+	var questions []struct {
 		ID      int64
 		Correct sql.NullString
 	}
-	var questions []qData
 	for qRows.Next() {
-		var q qData
+		var q struct {
+			ID      int64
+			Correct sql.NullString
+		}
 		if err := qRows.Scan(&q.ID, &q.Correct); err == nil {
 			questions = append(questions, q)
 		}
 	}
-	if err := qRows.Err(); err != nil {
-		s.log.Error("quiz questions rows failed", "quiz_id", quizID, "error", err)
-		return
-	}
+	return questions, qRows.Err()
+}
 
+func (s *ExpiryScheduler) loadSavedAnswers(ctx context.Context, attemptID int64) (map[int64]int, error) {
 	aRows, err := s.db.QueryContext(ctx, `SELECT question_id, selected_answer FROM quiz_attempt_answers WHERE attempt_id = $1`, attemptID)
 	if err != nil {
-		s.log.Error("quiz answers query failed", "attempt_id", attemptID, "error", err)
-		return
+		return nil, err
 	}
 	defer aRows.Close()
 
@@ -329,8 +355,19 @@ func (s *ExpiryScheduler) autoSubmitAttempt(ctx context.Context, attemptID, quiz
 			saved[qID] = int(sel.Int64)
 		}
 	}
-	if err := aRows.Err(); err != nil {
-		s.log.Error("quiz answers rows failed", "attempt_id", attemptID, "error", err)
+	return saved, aRows.Err()
+}
+
+func (s *ExpiryScheduler) autoSubmitAttempt(ctx context.Context, attemptID, quizID int64) {
+	questions, err := s.loadQuizQuestions(ctx, quizID)
+	if err != nil {
+		s.log.Error("quiz questions query failed", "quiz_id", quizID, "error", err)
+		return
+	}
+
+	saved, err := s.loadSavedAnswers(ctx, attemptID)
+	if err != nil {
+		s.log.Error("quiz answers query failed", "attempt_id", attemptID, "error", err)
 		return
 	}
 
@@ -348,7 +385,7 @@ func (s *ExpiryScheduler) autoSubmitAttempt(ctx context.Context, attemptID, quiz
 			case 3:
 				letter = "D"
 			}
-			if letter == q.Correct.String {
+			if letter != "" && strings.EqualFold(letter, strings.TrimSpace(q.Correct.String)) {
 				correctCount++
 			}
 		}
