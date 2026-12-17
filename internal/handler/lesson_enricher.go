@@ -83,6 +83,7 @@ func (e *lessonEnricher) enrichMany(
 	classNames := make(map[int64]string, len(classIDs))
 	subjectNames := make(map[int64]string, len(subjectIDs))
 	teacherNames := make(map[int64]string, len(teacherIDs))
+	teacherPhotos := make(map[int64]string, len(teacherIDs))
 	materialCounts := make(map[int64]int, len(lessonIDs))
 	bookmarkedSet := make(map[int64]bool, len(lessonIDs))
 
@@ -122,7 +123,7 @@ func (e *lessonEnricher) enrichMany(
 
 	if len(teacherIDs) > 0 {
 		rows, err := e.db.QueryContext(ctx,
-			`SELECT id, COALESCE(first_name,''), COALESCE(last_name,'')
+			`SELECT id, COALESCE(first_name,''), COALESCE(last_name,''), profile_photo
 			 FROM users WHERE id = ANY($1)`,
 			pq.Array(teacherIDs),
 		)
@@ -130,10 +131,14 @@ func (e *lessonEnricher) enrichMany(
 			for rows.Next() {
 				var id int64
 				var first, last string
-				if rows.Scan(&id, &first, &last) == nil {
+				var photo sql.NullString
+				if rows.Scan(&id, &first, &last, &photo) == nil {
 					name := strings.TrimSpace(first + " " + last)
 					if name != "" {
 						teacherNames[id] = name
+					}
+					if photo.Valid && strings.TrimSpace(photo.String) != "" {
+						teacherPhotos[id] = strings.TrimSpace(photo.String)
 					}
 				}
 			}
@@ -202,6 +207,10 @@ func (e *lessonEnricher) enrichMany(
 			if name, ok := teacherNames[*l.TeacherID]; ok {
 				n := name
 				extras.TeacherName = &n
+			}
+			if photo, ok := teacherPhotos[*l.TeacherID]; ok {
+				p := photo
+				extras.TeacherProfilePhoto = &p
 			}
 		}
 		out = append(out, dto.LessonWithJoins(l, extras))

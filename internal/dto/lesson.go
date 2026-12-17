@@ -42,24 +42,25 @@ type CreateMaterialRequest struct {
 }
 
 type LessonResponse struct {
-	ID             int64      `json:"id"`
-	Title          string     `json:"title"`
-	Content        *string    `json:"content,omitempty"`
-	SubjectID      *int64     `json:"subject_id,omitempty"`
-	SubjectName    *string    `json:"subject_name,omitempty"`
-	ClassID        *int64     `json:"class_id,omitempty"`
-	ClassName      *string    `json:"class_name,omitempty"`
-	TeacherID      *int64     `json:"teacher_id,omitempty"`
-	TeacherName    *string    `json:"teacher_name,omitempty"`
-	VideoURL       *string    `json:"video_url,omitempty"`
-	Duration       *int       `json:"duration,omitempty"`
-	IsPublished    bool       `json:"is_published"`
-	IsApproved     bool       `json:"is_approved"`
-	Views          int        `json:"views"`
-	MaterialsCount int        `json:"materials_count"`
-	IsBookmarked   bool       `json:"is_bookmarked"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      *time.Time `json:"updated_at,omitempty"`
+	ID                  int64      `json:"id"`
+	Title               string     `json:"title"`
+	Content             *string    `json:"content,omitempty"`
+	SubjectID           *int64     `json:"subject_id,omitempty"`
+	SubjectName         *string    `json:"subject_name,omitempty"`
+	ClassID             *int64     `json:"class_id,omitempty"`
+	ClassName           *string    `json:"class_name,omitempty"`
+	TeacherID           *int64     `json:"teacher_id,omitempty"`
+	TeacherName         *string    `json:"teacher_name,omitempty"`
+	TeacherProfilePhoto *string    `json:"teacher_profile_photo,omitempty"`
+	VideoURL            *string    `json:"video_url,omitempty"`
+	Duration            *int       `json:"duration,omitempty"`
+	IsPublished         bool       `json:"is_published"`
+	IsApproved          bool       `json:"is_approved"`
+	Views               int        `json:"views"`
+	MaterialsCount      int        `json:"materials_count"`
+	IsBookmarked        bool       `json:"is_bookmarked"`
+	CreatedAt           time.Time  `json:"created_at"`
+	UpdatedAt           *time.Time `json:"updated_at,omitempty"`
 }
 
 type MaterialResponse struct {
@@ -78,11 +79,12 @@ type BookmarkToggleResponse struct {
 }
 
 type LessonExtras struct {
-	ClassName      *string
-	SubjectName    *string
-	TeacherName    *string
-	MaterialsCount int
-	IsBookmarked   bool
+	ClassName           *string
+	SubjectName         *string
+	TeacherName         *string
+	TeacherProfilePhoto *string
+	MaterialsCount      int
+	IsBookmarked        bool
 }
 
 func LessonFromDomain(l *domain.Lesson) LessonResponse {
@@ -105,24 +107,25 @@ func LessonFromDomain(l *domain.Lesson) LessonResponse {
 
 func LessonWithJoins(l *domain.Lesson, e LessonExtras) LessonResponse {
 	return LessonResponse{
-		ID:             l.ID,
-		Title:          l.Title,
-		Content:        l.Content,
-		SubjectID:      l.SubjectID,
-		SubjectName:    e.SubjectName,
-		ClassID:        l.ClassID,
-		ClassName:      e.ClassName,
-		TeacherID:      l.TeacherID,
-		TeacherName:    e.TeacherName,
-		VideoURL:       l.VideoURL,
-		Duration:       l.Duration,
-		IsPublished:    l.IsPublished,
-		IsApproved:     l.IsApproved,
-		Views:          l.Views,
-		MaterialsCount: e.MaterialsCount,
-		IsBookmarked:   e.IsBookmarked,
-		CreatedAt:      l.CreatedAt,
-		UpdatedAt:      l.UpdatedAt,
+		ID:                  l.ID,
+		Title:               l.Title,
+		Content:             l.Content,
+		SubjectID:           l.SubjectID,
+		SubjectName:         e.SubjectName,
+		ClassID:             l.ClassID,
+		ClassName:           e.ClassName,
+		TeacherID:           l.TeacherID,
+		TeacherName:         e.TeacherName,
+		TeacherProfilePhoto: e.TeacherProfilePhoto,
+		VideoURL:            l.VideoURL,
+		Duration:            l.Duration,
+		IsPublished:         l.IsPublished,
+		IsApproved:          l.IsApproved,
+		Views:               l.Views,
+		MaterialsCount:      e.MaterialsCount,
+		IsBookmarked:        e.IsBookmarked,
+		CreatedAt:           l.CreatedAt,
+		UpdatedAt:           l.UpdatedAt,
 	}
 }
 
