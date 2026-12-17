@@ -112,6 +112,7 @@ func NewRouter(deps RouterDeps) http.Handler {
 		r.Route("/homework", func(r chi.Router) {
 			r.Use(middleware.Authenticate(deps.Tokens))
 			r.Get("/", homeworkHandler.List)
+			r.Get("/bookmarks", homeworkHandler.ListBookmarks)
 			r.Get("/my-submissions", homeworkHandler.MySubmissions)
 			r.Post("/", homeworkHandler.Create)
 			r.Post("/submissions/{submissionId}/grade", homeworkHandler.Grade)
@@ -129,6 +130,7 @@ func NewRouter(deps RouterDeps) http.Handler {
 				r.Get("/attachments", homeworkHandler.ListAttachments)
 				r.Post("/attachments", homeworkHandler.AddAttachment)
 				r.Delete("/attachments/{attachmentId}", homeworkHandler.DeleteAttachment)
+				r.Post("/bookmark", homeworkHandler.ToggleBookmark)
 			})
 		})
 

@@ -109,6 +109,11 @@ type HomeworkRepository interface {
 	GetSubmissionFileByID(ctx context.Context, id int64) (*domain.HomeworkSubmissionFile, error) // ADDED
 	CreateSubmissionFile(ctx context.Context, f *domain.HomeworkSubmissionFile) (*domain.HomeworkSubmissionFile, error)
 	DeleteSubmissionFile(ctx context.Context, id int64) error
+
+	IsBookmarked(ctx context.Context, userID, homeworkID int64) (bool, error)
+	AddBookmark(ctx context.Context, userID, homeworkID int64) error
+	RemoveBookmark(ctx context.Context, userID, homeworkID int64) error
+	ListBookmarks(ctx context.Context, userID int64) ([]*domain.Homework, error)
 }
 
 type QuizFilter struct {

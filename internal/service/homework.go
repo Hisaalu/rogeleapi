@@ -620,6 +620,27 @@ func (s *HomeworkService) canEdit(hw *domain.Homework, actor ActorContext) error
 	return fmt.Errorf("%w: insufficient role", domain.ErrForbidden)
 }
 
+func (s *HomeworkService) ToggleBookmark(ctx context.Context, userID, homeworkID int64) (bool, error) {
+	exists, err := s.repo.IsBookmarked(ctx, userID, homeworkID)
+	if err != nil {
+		return false, err
+	}
+	if exists {
+		if err := s.repo.RemoveBookmark(ctx, userID, homeworkID); err != nil {
+			return false, err
+		}
+		return false, nil
+	}
+	if err := s.repo.AddBookmark(ctx, userID, homeworkID); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (s *HomeworkService) ListBookmarks(ctx context.Context, userID int64) ([]*domain.Homework, error) {
+	return s.repo.ListBookmarks(ctx, userID)
+}
+
 func rolePtr(r domain.UserRole) *domain.UserRole {
 	return &r
 }

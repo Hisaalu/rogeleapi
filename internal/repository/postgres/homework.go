@@ -683,4 +683,55 @@ func (r *HomeworkRepo) GetSubmissionFileByID(ctx context.Context, id int64) (*do
 	return &f, nil
 }
 
+func (r *HomeworkRepo) IsBookmarked(ctx context.Context, userID, homeworkID int64) (bool, error) {
+	var exists bool
+	err := r.db.QueryRowContext(ctx,
+		`SELECT EXISTS(SELECT 1 FROM bookmarks WHERE user_id = $1 AND homework_id = $2)`,
+		userID, homeworkID,
+	).Scan(&exists)
+	return exists, err
+}
+
+func (r *HomeworkRepo) AddBookmark(ctx context.Context, userID, homeworkID int64) error {
+	_, err := r.db.ExecContext(ctx,
+		`INSERT INTO bookmarks (user_id, homework_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+		userID, homeworkID,
+	)
+	return dberr.Translate(err)
+}
+
+func (r *HomeworkRepo) RemoveBookmark(ctx context.Context, userID, homeworkID int64) error {
+	_, err := r.db.ExecContext(ctx,
+		`DELETE FROM bookmarks WHERE user_id = $1 AND homework_id = $2`,
+		userID, homeworkID,
+	)
+	return err
+}
+
+func (r *HomeworkRepo) ListBookmarks(ctx context.Context, userID int64) ([]*domain.Homework, error) {
+	query := `
+		SELECT hw.id, hw.teacher_id, hw.class_id, hw.subject_id, hw.title, hw.description,
+		       hw.due_date, hw.is_active, hw.created_at, hw.updated_at
+		FROM homework hw
+		INNER JOIN bookmarks b ON b.homework_id = hw.id
+		WHERE b.user_id = $1
+		ORDER BY b.created_at DESC
+	`
+	rows, err := r.db.QueryContext(ctx, query, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list homework bookmarks: %w", err)
+	}
+	defer rows.Close()
+
+	results := make([]*domain.Homework, 0, 16)
+	for rows.Next() {
+		hw, err := scanHomeworkRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		results = append(results, hw)
+	}
+	return results, rows.Err()
+}
+
 var _ repository.HomeworkRepository = (*HomeworkRepo)(nil)

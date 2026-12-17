@@ -55,11 +55,12 @@ type HomeworkResponse struct {
 	SubjectName         *string   `json:"subject_name,omitempty"`
 	TeacherID           int64     `json:"teacher_id"`
 	TeacherName         *string   `json:"teacher_name,omitempty"`
-	TeacherProfilePhoto *string   `json:"teacher_profile_photo,omitempty"` // ADDED
+	TeacherProfilePhoto *string   `json:"teacher_profile_photo,omitempty"`
 	DueDate             time.Time `json:"due_date"`
 	IsActive            bool      `json:"is_active"`
 	SubmissionsCount    int       `json:"submissions_count"`
 	CreatedAt           time.Time `json:"created_at"`
+	IsBookmarked 		bool 	  `json:"is_bookmarked"`
 }
 
 type AttachmentResponse struct {

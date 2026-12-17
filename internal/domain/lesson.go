@@ -33,5 +33,6 @@ type Bookmark struct {
 	ID        int64     `json:"id"`
 	UserID    *int64    `json:"user_id,omitempty"`
 	LessonID  *int64    `json:"lesson_id,omitempty"`
+	HomeworkID *int64    `json:"homework_id,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 }

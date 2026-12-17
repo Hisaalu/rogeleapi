@@ -41,7 +41,7 @@ func NewHomeworkHandler(svc *service.HomeworkService, db *sql.DB, log *slog.Logg
 	}
 }
 
-func (h *HomeworkHandler) enrichHomeworks(ctx context.Context, hws []*domain.Homework) []dto.HomeworkResponse {
+func (h *HomeworkHandler) enrichHomeworks(ctx context.Context, hws []*domain.Homework, viewerID int64) []dto.HomeworkResponse {
 	if len(hws) == 0 {
 		return []dto.HomeworkResponse{}
 	}
@@ -75,6 +75,7 @@ func (h *HomeworkHandler) enrichHomeworks(ctx context.Context, hws []*domain.Hom
 	submissionCounts := map[int64]int{}
 	teacherNames := map[int64]string{}
 	teacherPhotos := map[int64]string{}
+	bookmarkedSet := map[int64]bool{}
 
 	if h.db != nil {
 		if rows, err := h.db.QueryContext(ctx,
@@ -142,6 +143,21 @@ func (h *HomeworkHandler) enrichHomeworks(ctx context.Context, hws []*domain.Hom
 			}
 			closeRows(rows, h.log)
 		}
+
+		if viewerID > 0 && len(homeworkIDs) > 0 {
+			if rows, err := h.db.QueryContext(ctx,
+				`SELECT homework_id FROM bookmarks WHERE user_id = $1 AND homework_id = ANY($2)`,
+				viewerID, pq.Array(homeworkIDs),
+			); err == nil {
+				for rows.Next() {
+					var hwID int64
+					if rows.Scan(&hwID) == nil {
+						bookmarkedSet[hwID] = true
+					}
+				}
+				closeRows(rows, h.log)
+			}
+		}
 	}
 
 	out := make([]dto.HomeworkResponse, 0, len(hws))
@@ -160,9 +176,60 @@ func (h *HomeworkHandler) enrichHomeworks(ctx context.Context, hws []*domain.Hom
 			res.TeacherProfilePhoto = &photo
 		}
 		res.SubmissionsCount = submissionCounts[hw.ID]
+		res.IsBookmarked = bookmarkedSet[hw.ID]
 		out = append(out, res)
 	}
 	return out
+}
+
+func (h *HomeworkHandler) ToggleBookmark(w http.ResponseWriter, r *http.Request) {
+	actor, ok := h.actor(w, r)
+	if !ok {
+		return
+	}
+	id, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
+	if err != nil {
+		httputil.Error(w, http.StatusBadRequest, "INVALID_ID", "id must be an integer")
+		return
+	}
+
+	bookmarked, err := h.svc.ToggleBookmark(r.Context(), actor.UserID, id)
+	if err != nil {
+		httputil.DomainError(w, err, h.log)
+		return
+	}
+
+	httputil.JSON(w, http.StatusOK, dto.BookmarkToggleResponse{
+		Bookmarked: bookmarked,
+	})
+}
+
+func (h *HomeworkHandler) ListBookmarks(w http.ResponseWriter, r *http.Request) {
+	actor, ok := h.actor(w, r)
+	if !ok {
+		return
+	}
+
+	homeworks, err := h.svc.ListBookmarks(r.Context(), actor.UserID)
+	if err != nil {
+		httputil.DomainError(w, err, h.log)
+		return
+	}
+
+	enriched := h.enrichHomeworks(r.Context(), homeworks, actor.UserID)
+	for i := range enriched {
+		enriched[i].IsBookmarked = true
+	}
+
+	httputil.JSON(w, http.StatusOK, map[string]any{
+		"data": enriched,
+		"meta": map[string]int{
+			"page":      1,
+			"per_page":  len(enriched),
+			"total":     len(enriched),
+			"last_page": 1,
+		},
+	})
 }
 
 func (h *HomeworkHandler) List(w http.ResponseWriter, r *http.Request) {
@@ -215,7 +282,7 @@ func (h *HomeworkHandler) List(w http.ResponseWriter, r *http.Request) {
 	}
 
 	httputil.JSON(w, http.StatusOK, map[string]any{
-		"data": h.enrichHomeworks(r.Context(), homeworks),
+		"data": h.enrichHomeworks(r.Context(), homeworks, actor.UserID),
 		"meta": map[string]int{
 			"page":      page,
 			"per_page":  perPage,
@@ -242,7 +309,7 @@ func (h *HomeworkHandler) Get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	out := h.enrichHomeworks(r.Context(), []*domain.Homework{hw})
+	out := h.enrichHomeworks(r.Context(), []*domain.Homework{hw}, actor.UserID)
 	if len(out) == 0 {
 		httputil.JSON(w, http.StatusOK, dto.HomeworkFromDomain(hw))
 		return
@@ -278,7 +345,7 @@ func (h *HomeworkHandler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	out := h.enrichHomeworks(r.Context(), []*domain.Homework{hw})
+	out := h.enrichHomeworks(r.Context(), []*domain.Homework{hw}, actor.UserID)
 	if len(out) == 0 {
 		httputil.JSON(w, http.StatusCreated, dto.HomeworkFromDomain(hw))
 		return
@@ -316,7 +383,7 @@ func (h *HomeworkHandler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	out := h.enrichHomeworks(r.Context(), []*domain.Homework{hw})
+	out := h.enrichHomeworks(r.Context(), []*domain.Homework{hw}, actor.UserID)
 	if len(out) == 0 {
 		httputil.JSON(w, http.StatusOK, dto.HomeworkFromDomain(hw))
 		return
