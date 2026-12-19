@@ -17,7 +17,7 @@ import (
 	"github.com/Hisaalu/rogele/internal/payments"
 	"github.com/Hisaalu/rogele/internal/repository"
 	"github.com/Hisaalu/rogele/internal/repository/postgres"
-	"github.com/Hisaalu/rogele/internal/scheduler"
+	// "github.com/Hisaalu/rogele/internal/scheduler"
 	"github.com/Hisaalu/rogele/internal/server"
 	"github.com/Hisaalu/rogele/internal/service"
 	"github.com/Hisaalu/rogele/internal/storage"
@@ -109,20 +109,20 @@ func run() error {
 	notificationSvc := service.NewNotificationService(repos.Notification, repos.User, log)
 	activitySvc := service.NewActivityService(database, log)
 
-	if err := seedEmailTemplates(ctx, emailRepo, log); err != nil {
-		log.Warn("email template seed failed", "error", err)
-	}
+	// if err := seedEmailTemplates(ctx, emailRepo, log); err != nil {
+	// 	log.Warn("email template seed failed", "error", err)
+	// }
 
-	go mailerSvc.Run(ctx)
+	// go mailerSvc.Run(ctx)
 
-	expiryScheduler := scheduler.NewExpiryScheduler(
-		database,
-		mailerSvc,
-		notificationSvc,
-		log,
-		cfg.Email.WebBaseURL,
-	)
-	go expiryScheduler.Run(ctx)
+	// expiryScheduler := scheduler.NewExpiryScheduler(
+	// 	database,
+	// 	mailerSvc,
+	// 	notificationSvc,
+	// 	log,
+	// 	cfg.Email.WebBaseURL,
+	// )
+	// go expiryScheduler.Run(ctx)
 
 	subSvc := service.NewSubscriptionService(
 		repos.Subscription,
