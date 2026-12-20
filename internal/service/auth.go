@@ -316,3 +316,10 @@ func derefOr(s *string, fallback string) string {
 	}
 	return *s
 }
+
+func (s *AuthService) FlushEmails(ctx context.Context) {
+	if s.mailer == nil {
+		return
+	}
+	s.mailer.FlushOnce(ctx)
+}

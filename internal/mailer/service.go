@@ -3,6 +3,7 @@ package mailer
 import (
 	"context"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	"github.com/Hisaalu/rogele/internal/domain"
@@ -18,6 +19,7 @@ type Service struct {
 	webURL    string
 	pollEvery time.Duration
 	batchSize int
+	flushing  atomic.Bool
 }
 
 func NewService(
@@ -283,4 +285,14 @@ func stripTags(s string) string {
 		}
 	}
 	return string(out)
+}
+
+func (s *Service) FlushOnce(ctx context.Context) {
+	if !s.flushing.CompareAndSwap(false, true) {
+		return
+	}
+	defer s.flushing.Store(false)
+
+	s.drain(ctx)
+	s.reconcileCampaigns(ctx)
 }
