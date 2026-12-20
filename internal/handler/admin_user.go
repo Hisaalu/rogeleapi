@@ -144,11 +144,19 @@ func (h *AdminUserHandler) ForcePasswordReset(w http.ResponseWriter, r *http.Req
 			"FirstName": firstName,
 			"ResetLink": resetLink,
 		}
-		_, _ = h.mailer.Enqueue(r.Context(), "password_reset", u.Email, u.FirstName, vars)
+		if _, err := h.mailer.Enqueue(r.Context(), "password_reset", u.Email, u.FirstName, vars); err != nil {
+			h.log.Error("failed to enqueue reset email", "error", err, "user_id", u.ID)
+		} else {
+			flushCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 30*time.Second)
+			go func() {
+				defer cancel()
+				h.mailer.FlushOnce(flushCtx)
+			}()
+		}
 	}
 
 	httputil.JSON(w, http.StatusOK, map[string]string{
-		"message": "a password reset link has been sent to " + u.Email,
+		"message": "A password reset link has been sent to " + u.Email,
 	})
 }
 
