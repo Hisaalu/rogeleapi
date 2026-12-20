@@ -64,6 +64,7 @@ func run() error {
 		Payment:       postgres.NewPaymentRepo(database),
 		PasswordReset: postgres.NewPasswordResetRepo(database),
 		Notification:  postgres.NewNotificationRepo(database),
+		Resource:      postgres.NewResourceRepo(database),
 	}
 
 	planRepo := postgres.NewPlanRepo(database)
@@ -165,6 +166,7 @@ func run() error {
 
 	campaignSvc := service.NewCampaignService(emailRepo, mailerSvc, log)
 	analyticsSvc := service.NewAnalyticsService(analyticsRepo)
+	resourceSvc := service.NewResourceService(repos.Resource, r2Client, providers, cfg.OBPay.Currency, log)
 
 	crudConfig, err := crud.Load("./configs/resources.yaml")
 	if err != nil {
@@ -216,6 +218,7 @@ func run() error {
 		UploadHandler:       uploadHandler,
 		ServiceTokenHandler: serviceTokenHandler,
 		ActivitySvc: activitySvc,
+		ResourceSvc:         resourceSvc,
 	})
 
 	addr := fmt.Sprintf(":%d", cfg.App.Port)

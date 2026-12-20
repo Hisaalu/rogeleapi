@@ -242,6 +242,50 @@ type AdminListFilter struct {
 	Offset int
 }
 
+type ResourceFilter struct {
+	CategoryID  *int64
+	ClassID     *int64
+	TermID      *int64
+	SubjectID   *int64
+	UploadedBy  *int64
+	IsPublished *bool
+	Search      string
+	Limit       int
+	Offset      int
+}
+
+type SubjectOption struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+type ResourceRepository interface {
+	ListTerms(ctx context.Context, activeOnly bool) ([]*domain.AcademicTerm, error)
+	CreateTerm(ctx context.Context, t *domain.AcademicTerm) (*domain.AcademicTerm, error)
+	UpdateTerm(ctx context.Context, t *domain.AcademicTerm) error
+
+	ListCategories(ctx context.Context, activeOnly bool) ([]*domain.ResourceCategory, error)
+	UpdateCategoryPrice(ctx context.Context, id int64, priceUGX int) (*domain.ResourceCategory, error)
+	ListSubjects(ctx context.Context, classID *int64) ([]SubjectOption, error)
+
+	Create(ctx context.Context, res *domain.AcademicResource) (*domain.AcademicResource, error)
+	GetByID(ctx context.Context, id int64) (*domain.AcademicResource, error)
+	GetViewByID(ctx context.Context, id int64) (*domain.AcademicResourceView, error)
+	Update(ctx context.Context, res *domain.AcademicResource) error
+	ReplaceFile(ctx context.Context, id int64, fileKey, fileName, fileMIME string, fileSize int64, previewKey *string) error
+	SetPublished(ctx context.Context, id int64, published bool) error
+	Delete(ctx context.Context, id int64) error
+	ListViews(ctx context.Context, f ResourceFilter) ([]*domain.AcademicResourceView, int, error)
+
+	CreateOrder(ctx context.Context, order *domain.ResourceOrder, items []domain.ResourceOrderItem) (*domain.ResourceOrder, error)
+	GetOrderByRef(ctx context.Context, orderRef string) (*domain.ResourceOrder, error)
+	UpdateOrderStatus(ctx context.Context, id int64, status domain.ResourceOrderStatus, providerRef *string, paidAt *time.Time) error
+	ListOrderItems(ctx context.Context, orderID int64) ([]*domain.ResourceOrderItemView, error)
+	OrderHasResource(ctx context.Context, orderID, resourceID int64) (bool, error)
+	ListOrdersByUser(ctx context.Context, userID int64) ([]*domain.ResourceOrder, error)
+	LogDownload(ctx context.Context, log *domain.ResourceDownloadLog) error
+}
+
 type Repositories struct {
 	User          UserRepository
 	Lesson        LessonRepository
@@ -252,4 +296,5 @@ type Repositories struct {
 	Payment       PaymentRepository
 	PasswordReset PasswordResetRepository
 	Notification  NotificationRepository
+	Resource      ResourceRepository
 }

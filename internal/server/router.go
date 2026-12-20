@@ -45,6 +45,7 @@ type RouterDeps struct {
 	AnalyticsHandler    *handler.AnalyticsHandler
 	ServiceTokenHandler *handler.ServiceTokenHandler
 	ActivitySvc         *service.ActivityService
+	ResourceSvc         *service.ResourceService
 }
 
 func NewRouter(deps RouterDeps) http.Handler {
@@ -197,6 +198,39 @@ func NewRouter(deps RouterDeps) http.Handler {
 		r.Post("/webhooks/obpay", webhookHandler.OBPay)
 		r.Post("/webhooks/mtn", webhookHandler.MTN)
 		r.Post("/webhooks/airtel", webhookHandler.Airtel)
+
+		resourceHandler := handler.NewResourceHandler(deps.ResourceSvc, deps.R2, deps.Log)
+		r.Route("/resources", func(r chi.Router) {
+			r.Get("/categories", resourceHandler.ListCategories)
+			r.Get("/terms", resourceHandler.ListTerms)
+			r.Get("/subjects", resourceHandler.ListSubjects)
+			r.Get("/browse", resourceHandler.Browse)
+			r.Get("/{id}/preview", resourceHandler.Preview)
+
+			r.Post("/checkout", resourceHandler.Checkout)
+			r.Get("/orders/{orderRef}/status", resourceHandler.OrderStatus)
+			r.Post("/orders/{orderRef}/retry", resourceHandler.RetryOrder)
+			r.Get("/orders/{orderRef}/download/{resourceId}", resourceHandler.DownloadPurchased)
+		})
+
+		r.Route("/teacher/resources", func(r chi.Router) {
+			r.Use(middleware.Authenticate(deps.Tokens))
+			r.Get("/", resourceHandler.ListMine)
+			r.Post("/bulk", resourceHandler.BulkUpload)
+			r.Patch("/{id}", resourceHandler.Update)
+			r.Put("/{id}/file", resourceHandler.ReplaceFile)
+			r.Post("/{id}/publish", resourceHandler.SetPublish)
+			r.Delete("/{id}", resourceHandler.Delete)
+			r.Get("/purchases", resourceHandler.MyPurchases)
+		})
+
+		r.Route("/admin/resources", func(r chi.Router) {
+			r.Use(middleware.Authenticate(deps.Tokens))
+			r.Get("/", resourceHandler.AdminListAll)
+			r.Patch("/categories/{id}/price", resourceHandler.UpdateCategoryPrice)
+			r.Post("/terms", resourceHandler.CreateTerm)
+			r.Patch("/terms/{id}", resourceHandler.UpdateTerm)
+		})
 
 		if deps.UploadHandler != nil {
 			r.Route("/uploads", func(r chi.Router) {

@@ -133,3 +133,59 @@ func sanitizePath(s string) string {
 	}
 	return strings.Join(cleaned, "/")
 }
+
+func (c *R2Client) PresignDownload(ctx context.Context, key, downloadName string, ttl time.Duration) (string, error) {
+	if key == "" {
+		return "", fmt.Errorf("presign download: empty key")
+	}
+	if ttl <= 0 {
+		ttl = 60 * time.Second
+	}
+
+	disposition := "attachment"
+	if safe := sanitizePath(downloadName); safe != "" {
+		disposition = fmt.Sprintf(`attachment; filename="%s"`, safe)
+	}
+
+	presigned, err := c.presigner.PresignGetObject(ctx, &s3.GetObjectInput{
+		Bucket:                     aws.String(c.bucket),
+		Key:                        aws.String(key),
+		ResponseContentDisposition: aws.String(disposition),
+	}, func(opts *s3.PresignOptions) {
+		opts.Expires = ttl
+	})
+	if err != nil {
+		return "", fmt.Errorf("presign get: %w", err)
+	}
+	return presigned.URL, nil
+}
+
+func (c *R2Client) GetObject(ctx context.Context, key string) (*s3.GetObjectOutput, error) {
+	if key == "" {
+		return nil, fmt.Errorf("get r2 object: empty key")
+	}
+	out, err := c.client.GetObject(ctx, &s3.GetObjectInput{
+		Bucket: aws.String(c.bucket),
+		Key:    aws.String(key),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("get r2 object %q: %w", key, err)
+	}
+	return out, nil
+}
+
+func (c *R2Client) PutObject(ctx context.Context, key string, contentType string, body []byte) error {
+	if key == "" {
+		return fmt.Errorf("put r2 object: empty key")
+	}
+	_, err := c.client.PutObject(ctx, &s3.PutObjectInput{
+		Bucket:      aws.String(c.bucket),
+		Key:         aws.String(key),
+		ContentType: aws.String(contentType),
+		Body:        strings.NewReader(string(body)),
+	})
+	if err != nil {
+		return fmt.Errorf("put r2 object %q: %w", key, err)
+	}
+	return nil
+}
