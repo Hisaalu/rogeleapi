@@ -335,6 +335,69 @@ func (r *ResourceRepo) ListViews(ctx context.Context, f repository.ResourceFilte
 	return out, total, rows.Err()
 }
 
+func (r *ResourceRepo) ListPublishedCatalog(ctx context.Context) ([]*domain.AcademicResourceView, error) {
+	const query = `
+		SELECT
+			ar.id, ar.title, ar.description, ar.category_id, ar.class_id, ar.term_id, ar.subject_id,
+			ar.uploaded_by, ar.file_key, ar.file_name, ar.file_mime, ar.file_size_bytes,
+			ar.preview_key, ar.is_published, ar.created_at, ar.updated_at,
+			rc.slug, rc.name, rc.price_ugx,
+			c.name, t.name, s.name,
+			NULLIF(TRIM(COALESCE(u.first_name, '') || ' ' || COALESCE(u.last_name, '')), '') AS uploader_name,
+			0 AS download_count
+		FROM academic_resources ar
+		JOIN resource_categories rc ON rc.id = ar.category_id AND rc.is_active = TRUE
+		JOIN classes c ON c.id = ar.class_id AND c.is_active = TRUE
+		JOIN academic_terms t ON t.id = ar.term_id AND t.is_active = TRUE
+		JOIN subjects s ON s.id = ar.subject_id
+		JOIN users u ON u.id = ar.uploaded_by
+		WHERE ar.is_published = TRUE
+		ORDER BY c.name ASC, t.sort_order ASC, rc.sort_order ASC, ar.created_at DESC
+	`
+
+	rows, err := r.db.QueryContext(ctx, query)
+	if err != nil {
+		return nil, fmt.Errorf("list published catalog: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]*domain.AcademicResourceView, 0, 64)
+	for rows.Next() {
+		var (
+			v            domain.AcademicResourceView
+			description  sql.NullString
+			previewKey   sql.NullString
+			uploaderName sql.NullString
+			updatedAt    sql.NullTime
+		)
+		if err := rows.Scan(
+			&v.ID, &v.Title, &description, &v.CategoryID, &v.ClassID, &v.TermID, &v.SubjectID,
+			&v.UploadedBy, &v.FileKey, &v.FileName, &v.FileMIME, &v.FileSizeBytes,
+			&previewKey, &v.IsPublished, &v.CreatedAt, &updatedAt,
+			&v.CategorySlug, &v.CategoryName, &v.PriceUGX,
+			&v.ClassName, &v.TermName, &v.SubjectName,
+			&uploaderName, &v.DownloadCount,
+		); err != nil {
+			return nil, err
+		}
+		if description.Valid {
+			v.Description = &description.String
+		}
+		if previewKey.Valid && previewKey.String != "" {
+			v.PreviewKey = &previewKey.String
+			v.HasPreview = true
+		}
+		if uploaderName.Valid {
+			v.UploaderName = &uploaderName.String
+		}
+		if updatedAt.Valid {
+			v.UpdatedAt = &updatedAt.Time
+		}
+		out = append(out, &v)
+	}
+	return out, rows.Err()
+}
+
 func (r *ResourceRepo) CreateOrder(
 	ctx context.Context,
 	order *domain.ResourceOrder,

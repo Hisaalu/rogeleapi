@@ -20,6 +20,11 @@ import (
 	"github.com/Hisaalu/rogele/internal/storage"
 )
 
+const (
+	resourceMetaCacheControl    = "public, max-age=300, stale-while-revalidate=600"
+	resourceCatalogCacheControl = "public, max-age=60, stale-while-revalidate=300"
+)
+
 type ResourceHandler struct {
 	svc *service.ResourceService
 	r2  *storage.R2Client
@@ -55,6 +60,7 @@ func (h *ResourceHandler) ListCategories(w http.ResponseWriter, r *http.Request)
 			IsActive:  c.IsActive,
 		})
 	}
+	w.Header().Set("Cache-Control", resourceMetaCacheControl)
 	httputil.JSON(w, http.StatusOK, out)
 }
 
@@ -75,7 +81,108 @@ func (h *ResourceHandler) ListTerms(w http.ResponseWriter, r *http.Request) {
 			CreatedAt: t.CreatedAt,
 		})
 	}
+	w.Header().Set("Cache-Control", resourceMetaCacheControl)
 	httputil.JSON(w, http.StatusOK, out)
+}
+
+const (
+	defaultCatalogPageSize = 12
+	maxCatalogPageSize     = 100
+)
+
+func (h *ResourceHandler) Catalog(w http.ResponseWriter, r *http.Request) {
+	views, err := h.svc.ListPublishedCatalog(r.Context())
+	if err != nil {
+		httputil.DomainError(w, err, h.log)
+		return
+	}
+
+	q := r.URL.Query()
+	pageStr := strings.TrimSpace(q.Get("page"))
+	perPageStr := strings.TrimSpace(q.Get("per_page"))
+
+	var classID, termID, subjectID, categoryID int64
+	if v := q.Get("class_id"); v != "" {
+		classID, _ = strconv.ParseInt(v, 10, 64)
+	}
+	if v := q.Get("term_id"); v != "" {
+		termID, _ = strconv.ParseInt(v, 10, 64)
+	}
+	if v := q.Get("subject_id"); v != "" {
+		subjectID, _ = strconv.ParseInt(v, 10, 64)
+	}
+	if v := q.Get("category_id"); v != "" {
+		categoryID, _ = strconv.ParseInt(v, 10, 64)
+	}
+	search := strings.ToLower(strings.TrimSpace(q.Get("q")))
+
+	filtered := make([]dto.AcademicResourceResponse, 0, len(views))
+	for _, v := range views {
+		if classID > 0 && v.ClassID != classID {
+			continue
+		}
+		if termID > 0 && v.TermID != termID {
+			continue
+		}
+		if subjectID > 0 && v.SubjectID != subjectID {
+			continue
+		}
+		if categoryID > 0 && v.CategoryID != categoryID {
+			continue
+		}
+		if search != "" {
+			titleMatch := strings.Contains(strings.ToLower(v.Title), search)
+			descMatch := v.Description != nil && strings.Contains(strings.ToLower(*v.Description), search)
+			if !titleMatch && !descMatch {
+				continue
+			}
+		}
+		filtered = append(filtered, dto.ResourceFromView(v))
+	}
+
+	w.Header().Set("Cache-Control", resourceCatalogCacheControl)
+
+	if pageStr == "" && perPageStr == "" {
+		httputil.JSON(w, http.StatusOK, filtered)
+		return
+	}
+
+	page, err := strconv.Atoi(pageStr)
+	if err != nil || page < 1 {
+		page = 1
+	}
+	perPage, err := strconv.Atoi(perPageStr)
+	if err != nil || perPage < 1 {
+		perPage = defaultCatalogPageSize
+	}
+	if perPage > maxCatalogPageSize {
+		perPage = maxCatalogPageSize
+	}
+
+	total := len(filtered)
+	lastPage := 1
+	if total > 0 {
+		lastPage = (total + perPage - 1) / perPage
+	}
+
+	start := (page - 1) * perPage
+	if start > total {
+		start = total
+	}
+	end := start + perPage
+	if end > total {
+		end = total
+	}
+
+	httputil.JSON(w, http.StatusOK, map[string]any{
+		"data": filtered[start:end],
+		"meta": map[string]int{
+			"page":      page,
+			"per_page":  perPage,
+			"total":     total,
+			"last_page": lastPage,
+		},
+	})
 }
 
 func (h *ResourceHandler) Browse(w http.ResponseWriter, r *http.Request) {
@@ -655,5 +762,6 @@ func (h *ResourceHandler) ListSubjects(w http.ResponseWriter, r *http.Request) {
 	}
 
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", resourceMetaCacheControl)
 	_ = json.NewEncoder(w).Encode(subjects)
 }

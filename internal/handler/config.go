@@ -6,25 +6,76 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
+	"github.com/Hisaalu/rogele/internal/cache"
 	"github.com/Hisaalu/rogele/internal/httputil"
+)
+
+const (
+	configCacheTTL          = 5 * time.Minute
+	classesCacheTTL         = 10 * time.Minute
+	plansCacheTTL           = 5 * time.Minute
+	configPublicCacheHeader = "public, max-age=300, stale-while-revalidate=600"
 )
 
 type PublicSettingsReader interface {
 	ListPublicSettings(ctx context.Context) (map[string]string, error)
 }
 
+type publicClass struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+}
+
+type publicPlan struct {
+	ID           int64   `json:"id"`
+	Name         string  `json:"name"`
+	Description  *string `json:"description,omitempty"`
+	Price        float64 `json:"price"`
+	DurationDays int     `json:"duration_days"`
+	IsActive     bool    `json:"is_active"`
+}
+
 type ConfigHandler struct {
-	repo PublicSettingsReader
-	db   *sql.DB
-	log  *slog.Logger
+	repo         PublicSettingsReader
+	db           *sql.DB
+	log          *slog.Logger
+	configCache  *cache.TTLCache[map[string]any]
+	classesCache *cache.TTLCache[[]publicClass]
+	plansCache   *cache.TTLCache[[]publicPlan]
 }
 
 func NewConfigHandler(repo PublicSettingsReader, db *sql.DB, log *slog.Logger) *ConfigHandler {
-	return &ConfigHandler{repo: repo, db: db, log: log}
+	return &ConfigHandler{
+		repo:         repo,
+		db:           db,
+		log:          log,
+		configCache:  cache.NewTTL[map[string]any](configCacheTTL),
+		classesCache: cache.NewTTL[[]publicClass](classesCacheTTL),
+		plansCache:   cache.NewTTL[[]publicPlan](plansCacheTTL),
+	}
+}
+
+func (h *ConfigHandler) InvalidateConfig() {
+	h.configCache.Clear()
+}
+
+func (h *ConfigHandler) InvalidateClasses() {
+	h.classesCache.Clear()
+}
+
+func (h *ConfigHandler) InvalidatePlans() {
+	h.plansCache.Clear()
 }
 
 func (h *ConfigHandler) PublicConfig(w http.ResponseWriter, r *http.Request) {
+	if cached, ok := h.configCache.Get("public"); ok {
+		w.Header().Set("Cache-Control", configPublicCacheHeader)
+		httputil.JSON(w, http.StatusOK, cached)
+		return
+	}
+
 	values, err := h.repo.ListPublicSettings(r.Context())
 	if err != nil {
 		httputil.DomainError(w, err, h.log)
@@ -58,14 +109,23 @@ func (h *ConfigHandler) PublicConfig(w http.ResponseWriter, r *http.Request) {
 		custom[k] = v
 	}
 
-	w.Header().Set("Cache-Control", "public, max-age=60")
-	httputil.JSON(w, http.StatusOK, map[string]any{
+	payload := map[string]any{
 		"branding": branding,
 		"settings": custom,
-	})
+	}
+	h.configCache.Set("public", payload)
+
+	w.Header().Set("Cache-Control", configPublicCacheHeader)
+	httputil.JSON(w, http.StatusOK, payload)
 }
 
 func (h *ConfigHandler) PublicClasses(w http.ResponseWriter, r *http.Request) {
+	if cached, ok := h.classesCache.Get("active"); ok {
+		w.Header().Set("Cache-Control", configPublicCacheHeader)
+		httputil.JSON(w, http.StatusOK, cached)
+		return
+	}
+
 	rows, err := h.db.QueryContext(r.Context(), `
 		SELECT id, name FROM classes
 		WHERE is_active = true
@@ -78,14 +138,9 @@ func (h *ConfigHandler) PublicClasses(w http.ResponseWriter, r *http.Request) {
 	}
 	defer rows.Close()
 
-	type Class struct {
-		ID   int64  `json:"id"`
-		Name string `json:"name"`
-	}
-
-	classes := make([]Class, 0)
+	classes := make([]publicClass, 0, 16)
 	for rows.Next() {
-		var c Class
+		var c publicClass
 		if err := rows.Scan(&c.ID, &c.Name); err != nil {
 			h.log.Error("scan class", "error", err)
 			httputil.Error(w, http.StatusInternalServerError, "SCAN_ERROR", "could not parse classes")
@@ -99,10 +154,18 @@ func (h *ConfigHandler) PublicClasses(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	h.classesCache.Set("active", classes)
+	w.Header().Set("Cache-Control", configPublicCacheHeader)
 	httputil.JSON(w, http.StatusOK, classes)
 }
 
 func (h *ConfigHandler) PublicPlans(w http.ResponseWriter, r *http.Request) {
+	if cached, ok := h.plansCache.Get("active"); ok {
+		w.Header().Set("Cache-Control", configPublicCacheHeader)
+		httputil.JSON(w, http.StatusOK, cached)
+		return
+	}
+
 	rows, err := h.db.QueryContext(r.Context(), `
 		SELECT id, name, description, price, duration_days, is_active
 		FROM subscription_plans
@@ -116,18 +179,9 @@ func (h *ConfigHandler) PublicPlans(w http.ResponseWriter, r *http.Request) {
 	}
 	defer rows.Close()
 
-	type Plan struct {
-		ID           int64   `json:"id"`
-		Name         string  `json:"name"`
-		Description  *string `json:"description,omitempty"`
-		Price        float64 `json:"price"`
-		DurationDays int     `json:"duration_days"`
-		IsActive     bool    `json:"is_active"`
-	}
-
-	plans := make([]Plan, 0)
+	plans := make([]publicPlan, 0, 8)
 	for rows.Next() {
-		var p Plan
+		var p publicPlan
 		if err := rows.Scan(&p.ID, &p.Name, &p.Description, &p.Price, &p.DurationDays, &p.IsActive); err != nil {
 			h.log.Error("scan plan", "error", err)
 			httputil.Error(w, http.StatusInternalServerError, "SCAN_ERROR", "could not parse plans")
@@ -141,6 +195,7 @@ func (h *ConfigHandler) PublicPlans(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("Cache-Control", "public, max-age=60")
+	h.plansCache.Set("active", plans)
+	w.Header().Set("Cache-Control", configPublicCacheHeader)
 	httputil.JSON(w, http.StatusOK, plans)
 }

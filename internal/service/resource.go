@@ -16,6 +16,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Hisaalu/rogele/internal/cache"
 	"github.com/Hisaalu/rogele/internal/domain"
 	"github.com/Hisaalu/rogele/internal/dto"
 	"github.com/Hisaalu/rogele/internal/payments"
@@ -26,6 +27,9 @@ import (
 const (
 	resourceOrderTTL        = 30 * time.Minute
 	resourceDownloadPresign = 60 * time.Second
+
+	resourceMetaCacheTTL    = 10 * time.Minute
+	resourceCatalogCacheTTL = 2 * time.Minute
 )
 
 var categorySlugRegex = regexp.MustCompile(`[^a-z0-9]+`)
@@ -48,11 +52,15 @@ type CheckoutInput struct {
 }
 
 type ResourceService struct {
-	repo     repository.ResourceRepository
-	r2       *storage.R2Client
-	payments *payments.Registry
-	currency string
-	log      *slog.Logger
+	repo         repository.ResourceRepository
+	r2           *storage.R2Client
+	payments     *payments.Registry
+	currency     string
+	log          *slog.Logger
+	termsCache   *cache.TTLCache[[]*domain.AcademicTerm]
+	catsCache    *cache.TTLCache[[]*domain.ResourceCategory]
+	subjCache    *cache.TTLCache[[]repository.SubjectOption]
+	catalogCache *cache.TTLCache[[]*domain.AcademicResourceView]
 }
 
 func NewResourceService(
@@ -66,12 +74,27 @@ func NewResourceService(
 		currency = "UGX"
 	}
 	return &ResourceService{
-		repo:     repo,
-		r2:       r2,
-		payments: paymentRegistry,
-		currency: strings.TrimSpace(currency),
-		log:      log,
+		repo:         repo,
+		r2:           r2,
+		payments:     paymentRegistry,
+		currency:     strings.TrimSpace(currency),
+		log:          log,
+		termsCache:   cache.NewTTL[[]*domain.AcademicTerm](resourceMetaCacheTTL),
+		catsCache:    cache.NewTTL[[]*domain.ResourceCategory](resourceMetaCacheTTL),
+		subjCache:    cache.NewTTL[[]repository.SubjectOption](resourceMetaCacheTTL),
+		catalogCache: cache.NewTTL[[]*domain.AcademicResourceView](resourceCatalogCacheTTL),
 	}
+}
+
+func (s *ResourceService) InvalidateCatalog() {
+	s.catalogCache.Clear()
+}
+
+func (s *ResourceService) InvalidateMetadata() {
+	s.termsCache.Clear()
+	s.catsCache.Clear()
+	s.subjCache.Clear()
+	s.catalogCache.Clear()
 }
 
 func normalizeCategoryFolder(slug, name string) string {
@@ -96,11 +119,35 @@ func buildCategoryHashR2Key(categorySlug, categoryName, fileName string, data []
 }
 
 func (s *ResourceService) ListSubjects(ctx context.Context, classID *int64) ([]repository.SubjectOption, error) {
-	return s.repo.ListSubjects(ctx, classID)
+	key := "all"
+	if classID != nil {
+		key = fmt.Sprintf("class:%d", *classID)
+	}
+	if cached, ok := s.subjCache.Get(key); ok {
+		return cached, nil
+	}
+	out, err := s.repo.ListSubjects(ctx, classID)
+	if err != nil {
+		return nil, err
+	}
+	s.subjCache.Set(key, out)
+	return out, nil
 }
 
 func (s *ResourceService) ListTerms(ctx context.Context, activeOnly bool) ([]*domain.AcademicTerm, error) {
-	return s.repo.ListTerms(ctx, activeOnly)
+	key := "all"
+	if activeOnly {
+		key = "active"
+	}
+	if cached, ok := s.termsCache.Get(key); ok {
+		return cached, nil
+	}
+	out, err := s.repo.ListTerms(ctx, activeOnly)
+	if err != nil {
+		return nil, err
+	}
+	s.termsCache.Set(key, out)
+	return out, nil
 }
 
 func (s *ResourceService) CreateTerm(ctx context.Context, actor ActorContext, req dto.CreateTermRequest) (*domain.AcademicTerm, error) {
@@ -115,11 +162,17 @@ func (s *ResourceService) CreateTerm(ctx context.Context, actor ActorContext, re
 	if req.IsActive != nil {
 		active = *req.IsActive
 	}
-	return s.repo.CreateTerm(ctx, &domain.AcademicTerm{
+	created, err := s.repo.CreateTerm(ctx, &domain.AcademicTerm{
 		Name:      name,
 		SortOrder: req.SortOrder,
 		IsActive:  active,
 	})
+	if err != nil {
+		return nil, err
+	}
+	s.termsCache.Clear()
+	s.catalogCache.Clear()
+	return created, nil
 }
 
 func (s *ResourceService) UpdateTerm(ctx context.Context, actor ActorContext, id int64, req dto.UpdateTermRequest) (*domain.AcademicTerm, error) {
@@ -156,11 +209,25 @@ func (s *ResourceService) UpdateTerm(ctx context.Context, actor ActorContext, id
 	if err := s.repo.UpdateTerm(ctx, current); err != nil {
 		return nil, err
 	}
+	s.termsCache.Clear()
+	s.catalogCache.Clear()
 	return current, nil
 }
 
 func (s *ResourceService) ListCategories(ctx context.Context, activeOnly bool) ([]*domain.ResourceCategory, error) {
-	return s.repo.ListCategories(ctx, activeOnly)
+	key := "all"
+	if activeOnly {
+		key = "active"
+	}
+	if cached, ok := s.catsCache.Get(key); ok {
+		return cached, nil
+	}
+	out, err := s.repo.ListCategories(ctx, activeOnly)
+	if err != nil {
+		return nil, err
+	}
+	s.catsCache.Set(key, out)
+	return out, nil
 }
 
 func (s *ResourceService) UpdateCategoryPrice(ctx context.Context, actor ActorContext, id int64, priceUGX int) (*domain.ResourceCategory, error) {
@@ -170,11 +237,30 @@ func (s *ResourceService) UpdateCategoryPrice(ctx context.Context, actor ActorCo
 	if priceUGX < 0 {
 		return nil, fmt.Errorf("%w: price must be zero or greater", domain.ErrInvalidInput)
 	}
-	return s.repo.UpdateCategoryPrice(ctx, id, priceUGX)
+	cat, err := s.repo.UpdateCategoryPrice(ctx, id, priceUGX)
+	if err != nil {
+		return nil, err
+	}
+	s.catsCache.Clear()
+	s.catalogCache.Clear()
+	return cat, nil
+}
+
+func (s *ResourceService) ListPublishedCatalog(ctx context.Context) ([]*domain.AcademicResourceView, error) {
+	const key = "published"
+	if cached, ok := s.catalogCache.Get(key); ok {
+		return cached, nil
+	}
+	out, err := s.repo.ListPublishedCatalog(ctx)
+	if err != nil {
+		return nil, err
+	}
+	s.catalogCache.Set(key, out)
+	return out, nil
 }
 
 func (s *ResourceService) BrowseGrouped(ctx context.Context, classID, termID, subjectID int64) ([]dto.CategoryGroupResponse, error) {
-	categories, err := s.repo.ListCategories(ctx, true)
+	categories, err := s.ListCategories(ctx, true)
 	if err != nil {
 		return nil, err
 	}
@@ -240,7 +326,7 @@ func (s *ResourceService) BulkUpload(ctx context.Context, actor ActorContext, fi
 		return nil, fmt.Errorf("%w: at least one file is required", domain.ErrInvalidInput)
 	}
 
-	categories, err := s.repo.ListCategories(ctx, false)
+	categories, err := s.ListCategories(ctx, false)
 	if err != nil {
 		return nil, err
 	}
@@ -315,6 +401,7 @@ func (s *ResourceService) BulkUpload(ctx context.Context, actor ActorContext, fi
 		}
 		createdViews = append(createdViews, view)
 	}
+	s.catalogCache.Clear()
 	return createdViews, nil
 }
 
@@ -354,6 +441,7 @@ func (s *ResourceService) Update(ctx context.Context, actor ActorContext, id int
 	if err := s.repo.Update(ctx, res); err != nil {
 		return nil, err
 	}
+	s.catalogCache.Clear()
 	return s.repo.GetViewByID(ctx, id)
 }
 
@@ -377,7 +465,7 @@ func (s *ResourceService) ReplaceFile(ctx context.Context, actor ActorContext, i
 		return nil, err
 	}
 
-	categories, err := s.repo.ListCategories(ctx, false)
+	categories, err := s.ListCategories(ctx, false)
 	if err != nil {
 		return nil, err
 	}
@@ -408,6 +496,7 @@ func (s *ResourceService) ReplaceFile(ctx context.Context, actor ActorContext, i
 	if res.PreviewKey != nil && *res.PreviewKey != "" {
 		_ = s.r2.DeleteObject(ctx, *res.PreviewKey)
 	}
+	s.catalogCache.Clear()
 	return s.repo.GetViewByID(ctx, id)
 }
 
@@ -422,6 +511,7 @@ func (s *ResourceService) SetPublished(ctx context.Context, actor ActorContext, 
 	if err := s.repo.SetPublished(ctx, id, published); err != nil {
 		return nil, err
 	}
+	s.catalogCache.Clear()
 	return s.repo.GetViewByID(ctx, id)
 }
 
@@ -436,6 +526,7 @@ func (s *ResourceService) Delete(ctx context.Context, actor ActorContext, id int
 	if err := s.repo.Delete(ctx, id); err != nil {
 		return err
 	}
+	s.catalogCache.Clear()
 	if s.r2 != nil {
 		_ = s.r2.DeleteObject(ctx, res.FileKey)
 		if res.PreviewKey != nil && *res.PreviewKey != "" {

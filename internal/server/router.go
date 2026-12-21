@@ -204,6 +204,7 @@ func NewRouter(deps RouterDeps) http.Handler {
 			r.Get("/categories", resourceHandler.ListCategories)
 			r.Get("/terms", resourceHandler.ListTerms)
 			r.Get("/subjects", resourceHandler.ListSubjects)
+			r.Get("/catalog", resourceHandler.Catalog)
 			r.Get("/browse", resourceHandler.Browse)
 			r.Get("/{id}/preview", resourceHandler.Preview)
 

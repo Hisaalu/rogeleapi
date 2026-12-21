@@ -106,7 +106,7 @@ type HomeworkRepository interface {
 	DeleteSubmission(ctx context.Context, id int64) error
 
 	ListSubmissionFiles(ctx context.Context, submissionID int64) ([]*domain.HomeworkSubmissionFile, error)
-	GetSubmissionFileByID(ctx context.Context, id int64) (*domain.HomeworkSubmissionFile, error) // ADDED
+	GetSubmissionFileByID(ctx context.Context, id int64) (*domain.HomeworkSubmissionFile, error)
 	CreateSubmissionFile(ctx context.Context, f *domain.HomeworkSubmissionFile) (*domain.HomeworkSubmissionFile, error)
 	DeleteSubmissionFile(ctx context.Context, id int64) error
 
@@ -276,6 +276,7 @@ type ResourceRepository interface {
 	SetPublished(ctx context.Context, id int64, published bool) error
 	Delete(ctx context.Context, id int64) error
 	ListViews(ctx context.Context, f ResourceFilter) ([]*domain.AcademicResourceView, int, error)
+	ListPublishedCatalog(ctx context.Context) ([]*domain.AcademicResourceView, error)
 
 	CreateOrder(ctx context.Context, order *domain.ResourceOrder, items []domain.ResourceOrderItem) (*domain.ResourceOrder, error)
 	GetOrderByRef(ctx context.Context, orderRef string) (*domain.ResourceOrder, error)
