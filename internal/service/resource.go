@@ -1,4 +1,3 @@
-// internal/service/resource.go
 package service
 
 import (
@@ -10,7 +9,8 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"path/filepath"
+	"path"
+	"regexp"
 	"strings"
 	"time"
 
@@ -27,6 +27,8 @@ const (
 	resourceOrderTTL        = 30 * time.Minute
 	resourceDownloadPresign = 60 * time.Second
 )
+
+var categorySlugRegex = regexp.MustCompile(`[^a-z0-9]+`)
 
 type BulkUploadFileInput struct {
 	Meta        dto.BulkUploadItemMeta
@@ -70,6 +72,27 @@ func NewResourceService(
 		currency: strings.TrimSpace(currency),
 		log:      log,
 	}
+}
+
+func normalizeCategoryFolder(slug, name string) string {
+	folder := strings.ToLower(strings.TrimSpace(slug))
+	if folder == "" {
+		folder = strings.ToLower(strings.TrimSpace(name))
+	}
+	folder = categorySlugRegex.ReplaceAllString(folder, "-")
+	folder = strings.Trim(folder, "-")
+	if folder == "" {
+		return "uncategorized"
+	}
+	return folder
+}
+
+func buildCategoryHashR2Key(categorySlug, categoryName, fileName string, data []byte) (key string, shaHex string) {
+	sum := sha256.Sum256(data)
+	shaHex = hex.EncodeToString(sum[:])
+	ext := strings.ToLower(path.Ext(strings.ReplaceAll(fileName, "\\", "/")))
+	folder := normalizeCategoryFolder(categorySlug, categoryName)
+	return path.Join("resources", folder, shaHex+ext), shaHex
 }
 
 func (s *ResourceService) ListSubjects(ctx context.Context, classID *int64) ([]repository.SubjectOption, error) {
@@ -217,6 +240,15 @@ func (s *ResourceService) BulkUpload(ctx context.Context, actor ActorContext, fi
 		return nil, fmt.Errorf("%w: at least one file is required", domain.ErrInvalidInput)
 	}
 
+	categories, err := s.repo.ListCategories(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	catByID := make(map[int64]*domain.ResourceCategory, len(categories))
+	for _, c := range categories {
+		catByID[c.ID] = c
+	}
+
 	createdViews := make([]*domain.AcademicResourceView, 0, len(files))
 	for _, item := range files {
 		if strings.TrimSpace(item.Meta.Title) == "" {
@@ -240,18 +272,16 @@ func (s *ResourceService) BulkUpload(ctx context.Context, actor ActorContext, fi
 			return nil, fmt.Errorf("%w: file exceeds max size", domain.ErrInvalidInput)
 		}
 
-		ext := strings.ToLower(filepath.Ext(item.FileName))
-		fileKey := fmt.Sprintf("resources/original/%s%s", uuid.NewString(), ext)
-		if err := s.r2.PutObject(ctx, fileKey, item.ContentType, data); err != nil {
-			return nil, err
+		cat := catByID[item.Meta.CategoryID]
+		var catSlug, catName string
+		if cat != nil {
+			catSlug = cat.Slug
+			catName = cat.Name
 		}
 
-		var previewKey *string
-		if strings.EqualFold(item.ContentType, "application/pdf") {
-			pk := fmt.Sprintf("resources/preview/%s.pdf", uuid.NewString())
-			if err := s.r2.PutObject(ctx, pk, item.ContentType, data); err == nil {
-				previewKey = &pk
-			}
+		fileKey, _ := buildCategoryHashR2Key(catSlug, catName, item.FileName, data)
+		if err := s.r2.PutObject(ctx, fileKey, item.ContentType, data); err != nil {
+			return nil, err
 		}
 
 		published := false
@@ -271,7 +301,7 @@ func (s *ResourceService) BulkUpload(ctx context.Context, actor ActorContext, fi
 			FileName:      item.FileName,
 			FileMIME:      item.ContentType,
 			FileSizeBytes: int64(len(data)),
-			PreviewKey:    previewKey,
+			PreviewKey:    nil,
 			IsPublished:   published,
 		})
 		if err != nil {
@@ -346,26 +376,35 @@ func (s *ResourceService) ReplaceFile(ctx context.Context, actor ActorContext, i
 	if err != nil {
 		return nil, err
 	}
-	ext := strings.ToLower(filepath.Ext(file.FileName))
-	newKey := fmt.Sprintf("resources/original/%s%s", uuid.NewString(), ext)
+
+	categories, err := s.repo.ListCategories(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	var catSlug, catName string
+	for _, c := range categories {
+		if c.ID == res.CategoryID {
+			catSlug = c.Slug
+			catName = c.Name
+			break
+		}
+	}
+
+	newKey, _ := buildCategoryHashR2Key(catSlug, catName, file.FileName, data)
 	if err := s.r2.PutObject(ctx, newKey, file.ContentType, data); err != nil {
 		return nil, err
 	}
 
-	var newPreview *string
-	if strings.EqualFold(file.ContentType, "application/pdf") {
-		pk := fmt.Sprintf("resources/preview/%s.pdf", uuid.NewString())
-		if err := s.r2.PutObject(ctx, pk, file.ContentType, data); err == nil {
-			newPreview = &pk
+	if err := s.repo.ReplaceFile(ctx, id, newKey, file.FileName, file.ContentType, int64(len(data)), nil); err != nil {
+		if res.FileKey != newKey {
+			_ = s.r2.DeleteObject(ctx, newKey)
 		}
-	}
-
-	if err := s.repo.ReplaceFile(ctx, id, newKey, file.FileName, file.ContentType, int64(len(data)), newPreview); err != nil {
-		_ = s.r2.DeleteObject(ctx, newKey)
 		return nil, err
 	}
 
-	_ = s.r2.DeleteObject(ctx, res.FileKey)
+	if res.FileKey != newKey {
+		_ = s.r2.DeleteObject(ctx, res.FileKey)
+	}
 	if res.PreviewKey != nil && *res.PreviewKey != "" {
 		_ = s.r2.DeleteObject(ctx, *res.PreviewKey)
 	}
@@ -587,18 +626,23 @@ func (s *ResourceService) AuthorizeDownload(ctx context.Context, orderRef string
 	return res, order, signedURL, nil
 }
 
-func (s *ResourceService) GetPreviewKey(ctx context.Context, resourceID int64) (*domain.AcademicResource, string, error) {
+func (s *ResourceService) GetPreviewKey(ctx context.Context, resourceID int64, actor *ActorContext) (*domain.AcademicResource, string, error) {
 	res, err := s.repo.GetByID(ctx, resourceID)
 	if err != nil {
 		return nil, "", err
 	}
 	if !res.IsPublished {
+		if actor == nil || canManageResource(res, *actor) != nil {
+			return nil, "", domain.ErrNotFound
+		}
+	}
+	if res.PreviewKey != nil && *res.PreviewKey != "" {
+		return res, *res.PreviewKey, nil
+	}
+	if res.FileKey == "" {
 		return nil, "", domain.ErrNotFound
 	}
-	if res.PreviewKey == nil || *res.PreviewKey == "" {
-		return nil, "", domain.ErrNotFound
-	}
-	return res, *res.PreviewKey, nil
+	return res, res.FileKey, nil
 }
 
 func (s *ResourceService) initiateProviderPayment(ctx context.Context, order *domain.ResourceOrder) error {

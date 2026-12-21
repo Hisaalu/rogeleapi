@@ -110,7 +110,16 @@ func (h *ResourceHandler) Preview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res, previewKey, err := h.svc.GetPreviewKey(r.Context(), id)
+	var actor *service.ActorContext
+	if claims, ok := middleware.ClaimsFromContext(r.Context()); ok {
+		a := service.ActorContext{
+			UserID: claims.UserID,
+			Role:   claims.Role,
+		}
+		actor = &a
+	}
+
+	res, previewKey, err := h.svc.GetPreviewKey(r.Context(), id, actor)
 	if err != nil {
 		httputil.DomainError(w, err, h.log)
 		return
