@@ -799,15 +799,26 @@ func scanResourceViewWithTotal(rows *sql.Rows) (*domain.AcademicResourceView, in
 }
 
 func (r *ResourceRepo) ListSubjects(ctx context.Context, classID *int64) ([]repository.SubjectOption, error) {
-	_ = classID
-
-	const query = `
-		SELECT id, name
-		FROM subjects
-		ORDER BY name ASC, id ASC
-	`
-
-	rows, err := r.db.QueryContext(ctx, query)
+	var (
+		rows *sql.Rows
+		err  error
+	)
+	if classID != nil {
+		const query = `
+			SELECT id, name, class_id
+			FROM subjects
+			WHERE class_id = $1
+			ORDER BY name ASC, id ASC
+		`
+		rows, err = r.db.QueryContext(ctx, query, *classID)
+	} else {
+		const query = `
+			SELECT id, name, class_id
+			FROM subjects
+			ORDER BY name ASC, id ASC
+		`
+		rows, err = r.db.QueryContext(ctx, query)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -815,9 +826,16 @@ func (r *ResourceRepo) ListSubjects(ctx context.Context, classID *int64) ([]repo
 
 	out := make([]repository.SubjectOption, 0)
 	for rows.Next() {
-		var item repository.SubjectOption
-		if err := rows.Scan(&item.ID, &item.Name); err != nil {
+		var (
+			item    repository.SubjectOption
+			classID sql.NullInt64
+		)
+		if err := rows.Scan(&item.ID, &item.Name, &classID); err != nil {
 			return nil, err
+		}
+		if classID.Valid {
+			v := classID.Int64
+			item.ClassID = &v
 		}
 		out = append(out, item)
 	}

@@ -255,8 +255,9 @@ type ResourceFilter struct {
 }
 
 type SubjectOption struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
+	ID      int64  `json:"id"`
+	Name    string `json:"name"`
+	ClassID *int64 `json:"class_id,omitempty"`
 }
 
 type ResourceRepository interface {
